@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevTools 检测原理演示</title>
+<style>
+  :root{
+    --surface-0:#111110; --surface-1:#1a1a19; --surface-2:#232322; --line:#333331;
+    --text-1:#fff; --text-2:#c3c2b7; --text-3:#8a8981;
+    --good:#0ca30c; --critical:#d03b3b; --warning:#fab219;
+    color-scheme: dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0 auto;max-width:1240px;padding:24px;background:var(--surface-0);color:var(--text-1);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+  h1{font-size:19px;margin:0 0 4px}
+  .sub{color:var(--text-3);font-size:13px;margin-bottom:16px}
+  .sub b{color:var(--warning);font-weight:600}
+  .card{background:var(--surface-1);border:1px solid var(--line);border-radius:10px}
+  .sec{font-size:12px;color:var(--text-3);text-transform:uppercase;letter-spacing:.9px;
+       margin:18px 0 8px;font-weight:600}
+
+  .env{padding:11px 15px;display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-bottom:11px}
+  .chip{font-size:12px;padding:3px 9px;border-radius:6px;border:1px solid var(--line);
+        color:var(--text-2);font-family:ui-monospace,Menlo,monospace}
+  .chip b{color:var(--text-1)}
+  .chip.on{border-color:#2f5f2f;color:#5cc35c}
+  .chip.off{border-color:#5c2b2b;color:#ef8484}
+
+  .verdict{padding:17px 21px;display:flex;align-items:center;gap:14px;margin-bottom:12px}
+  .dot{width:13px;height:13px;border-radius:50%;flex:none}
+  .vt{font-size:21px;font-weight:600}
+  .vs{color:var(--text-3);font-size:12.5px;margin-top:1px}
+  .fires{margin-left:auto;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--text-3)}
+
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(268px,1fr));gap:10px}
+  .tile{padding:13px 15px}
+  .tt{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+  .tn{font-weight:600;font-size:13px}
+  .badge{margin-left:auto;font-size:11px;padding:2px 8px;border-radius:5px;border:1px solid var(--line);
+         color:var(--text-3);white-space:nowrap}
+  .badge.hit{border-color:var(--critical);color:#ef8484}
+  .badge.miss{border-color:#2f5f2f;color:#5cc35c}
+  .badge.abst{border-color:#6a5a20;color:var(--warning)}
+  .badge.off{border-color:#4a4a47;color:var(--text-3)}
+  .td{color:var(--text-3);font-size:11.5px;line-height:1.5;margin-bottom:8px;min-height:50px}
+  .src{font-family:ui-monospace,Menlo,monospace;font-size:10.8px;color:#7d9cc0;
+       background:var(--surface-0);border:1px solid var(--line);border-radius:5px;
+       padding:6px 8px;margin-bottom:8px;white-space:pre-wrap;word-break:break-all}
+  .metric{display:flex;justify-content:space-between;font-size:12px;padding:2px 0;
+          font-family:ui-monospace,Menlo,monospace}
+  .metric span:first-child{color:var(--text-3)}
+  .metric span:last-child{color:var(--text-2)}
+
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  @media(max-width:900px){.cols{grid-template-columns:1fr}}
+  .panel{padding:13px 15px}
+  .check{display:flex;align-items:center;gap:9px;padding:4px 0;font-size:12.3px;
+         font-family:ui-monospace,Menlo,monospace}
+  .check .ico{width:14px;flex:none;text-align:center}
+  .check .k{color:var(--text-3);flex:1}
+  .check .v{color:var(--text-2)}
+  .check.pass .ico{color:var(--good)}
+  .check.fail .ico{color:var(--critical)}
+  .check.fail .k{color:#ef8484}
+  pre.payload{margin:0;background:var(--surface-0);border:1px solid var(--line);border-radius:7px;
+    padding:10px 11px;font-family:ui-monospace,Menlo,monospace;font-size:11.2px;line-height:1.55;
+    color:var(--text-2);max-height:250px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+
+  .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:13px 0 10px}
+  button{background:var(--surface-2);color:var(--text-1);border:1px solid var(--line);border-radius:7px;
+    padding:7px 13px;font-size:12.5px;cursor:pointer;font-family:inherit}
+  button:hover{background:#2d2d2b;border-color:#4a4a47}
+  button.danger{border-color:#5c2b2b;color:#ef8484}
+  .seg{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  .seg button{border:0;border-radius:0;background:transparent;padding:7px 12px;font-size:12px;color:var(--text-3)}
+  .seg button.active{background:var(--surface-2);color:var(--text-1)}
+  label.chk{display:flex;align-items:center;gap:6px;color:var(--text-3);font-size:12.5px;cursor:pointer}
+  input[type=text]{background:var(--surface-0);border:1px solid var(--line);color:var(--text-2);
+    border-radius:7px;padding:6px 10px;font-size:12px;font-family:ui-monospace,Menlo,monospace;width:210px}
+
+  .log{padding:13px 15px;height:420px;overflow-y:auto;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.1px;line-height:1.7;
+    white-space:pre-wrap;word-break:break-word}
+  .log .rnd{color:var(--text-3);margin-top:9px;border-top:1px dashed #2e2e2c;padding-top:6px}
+  .log .step{color:#8fb8e8}
+  .log .do{color:var(--text-3)}
+  .log .res{color:var(--text-2)}
+  .log .hit{color:#ef8484;font-weight:600}
+  .log .ok{color:#5cc35c}
+  .log .abst{color:var(--warning)}
+  .log .warn{color:var(--warning)}
+  .log .big{color:#ef8484;font-weight:600}
+  .log .rep{color:#c9a3e8}
+  .note{color:var(--text-3);font-size:12.5px;line-height:1.75;margin-top:15px}
+  .note code{background:var(--surface-2);padding:1px 5px;border-radius:4px;font-size:11.6px}
+  .note b{color:var(--text-2)}
+</style>
+</head>
+<body>
+
+<h1>DevTools 检测原理演示</h1>
+<p class="sub">严格照 BOSS 直聘 <code>main.js</code> 的判定逻辑实现：写死阈值、毫秒精度计时、弃权分支、任一策略命中即触发。<b>无校准期、无自适应、无预热 —— 那些都是我上一版自作主张加的，已全部移除。</b></p>
+
+<div class="card env" id="envBar"></div>
+
+<div class="card verdict">
+  <div class="dot" id="vDot" style="background:var(--good)"></div>
+  <div>
+    <div class="vt" id="vText">未检测到 DevTools</div>
+    <div class="vs" id="vSub">等待第一轮…</div>
+  </div>
+  <div class="fires" id="fires">触发次数 0</div>
+</div>
+
+<div class="card" id="execBanner" style="display:none;padding:16px 20px;margin-bottom:12px;border-color:#5c2b2b">
+  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <div style="font-size:16px;font-weight:600;color:#ef8484">⚠ 即将执行退出链</div>
+    <div id="execCountdown" style="font-family:ui-monospace,Menlo,monospace;color:var(--warning)"></div>
+    <button id="btnAbort" style="border-color:#2f5f2f;color:#5cc35c">中止（保住页面）</button>
+  </div>
+  <div id="execSteps" style="margin-top:10px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.8"></div>
+</div>
+
+<div class="sec">七种策略 · 每种按浏览器分工启用</div>
+<div class="tiles" id="tiles"></div>
+
+<div class="cols">
+  <div class="card panel">
+    <div class="sec" style="margin-top:0">环境自检 Rm() / Bm()</div>
+    <div id="checks"></div>
+  </div>
+  <div class="card panel">
+    <div class="sec" style="margin-top:0">上报 payload</div>
+    <pre class="payload" id="payload">尚未触发</pre>
+  </div>
+</div>
+
+<div class="bar">
+  <button id="btnToggle">暂停</button>
+  <button id="btnOnce">手动测一次</button>
+  <button id="btnClearLog">清空日志</button>
+  <button id="btnReset">复位触发状态</button>
+  <div class="seg">
+    <button id="segIframe" class="active">iframe 干净 console</button>
+    <button id="segPage">页面 console</button>
+  </div>
+  <button id="btnPoison" class="danger">污染页面 console</button>
+</div>
+<div class="bar">
+  <label class="chk"><input type="checkbox" id="chkClear" checked> 每轮 console.clear()</label>
+  <label class="chk"><input type="checkbox" id="chkSend"> 真实发送上报</label>
+  <input type="text" id="repUrl" value="/api/no-debug">
+  <label class="chk" style="color:#ef8484"><input type="checkbox" id="chkExec"> ⚠ 真实执行退出链（会关窗/清空/跳转）</label>
+</div>
+
+<div class="card log" id="log"></div>
+
+<div class="note">
+  <b>忠实度说明：</b>
+  七种策略的判定逻辑、阈值、启用条件全部照 <code>main.js</code> 解出的源码实现（DLB / RegToString / DefineId / DateToString / FuncToString / Der / Performance）。
+  按浏览器分工：iOS 只跑 Der，QQ/Firefox 才开 RegToString，桌面 Chrome 主力是 Performance + Date/Func + DefineId。
+  灰色「⊘」的卡片表示在你当前浏览器下不启用。<br><br>
+  <b>关键点：没有校准期。</b>阈值全部写死，靠「毫秒精度取整 + 弃权分支 + 多策略广撒网」扛误报。
+  勾选「⚠ 真实执行退出链」后，检测命中会真的执行 close→back→清空→重载 六步。
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ═══ Sf()：从隐藏 iframe 取未被污染的全局对象 ═══ */
+  var kf = null;
+  function Sf(name) {
+    try {
+      if (!kf) {
+        kf = document.createElement('iframe');
+        kf.style.display = 'none';
+        document.documentElement.appendChild(kf);   // 不能 remove
+      }
+      var w = kf.contentWindow;
+      return w ? w[name] : window[name];
+    } catch (e) { return window[name]; }
+  }
+
+  var useIframe = true;
+  var pg = Sf('console') || { log: function(){}, table: function(){}, clear: function(){} };
+  var iframeOK = pg !== window.console;
+
+  // _f = pg.log,  Df = pg.table,  If = pg.clear,  function jf(){ If() }
+  function _f() { var c = useIframe ? pg : window.console; return c.log.apply(c, arguments); }
+  function Df() { var c = useIframe ? pg : window.console; return c.table.apply(c, arguments); }
+  function jf() { if (!document.getElementById('chkClear').checked) return;
+                  var c = useIframe ? pg : window.console; try { c.clear(); } catch (e) {} }
+
+  // function yf(){ return (new Date).getTime() }   ← 毫秒精度，这是关键
+  function yf() { return (new Date()).getTime(); }
+  // function wf(e){ var t = yf(); return e(), yf() - t }
+  function wf(fn) { var t = yf(); fn(); return yf() - t; }
+
+  /* ═══ 环境识别（UA 正则与 z[] 开关） ═══ */
+  var UA = navigator.userAgent;
+  var env = {
+    mobile: /android|iphone|ipad|ipod|iemobile|harmonyos/i.test(UA),
+    bot:    /(bot|spider|crawl|slurp|ia_archiver|facebookexternalhit|mediapartners|adsbot|mpcrawler)/i.test(UA),
+    macos:  /macintosh|mac os x/i.test(UA),
+    browser: /edg(ios|a|)\//i.test(UA) ? 'edge' : /crios\//i.test(UA) ? 'iosChrome'
+           : /qqbrowser/i.test(UA) ? 'qqBrowser' : /firefox|fxios/i.test(UA) ? 'firefox'
+           : /msie|trident/i.test(UA) ? 'msie' : /chrome/i.test(UA) ? 'chrome'
+           : /safari/i.test(UA) ? 'safari' : 'unknown'
+  };
+  var desktopOn = !env.mobile && !env.bot;
+
+  (function () {
+    var box = document.getElementById('envBar');
+    [['浏览器', env.browser, ''], ['平台', env.macos ? 'macOS' : '其他', ''],
+     ['移动端', env.mobile ? '是' : '否', env.mobile ? 'off' : ''],
+     ['爬虫UA', env.bot ? '是' : '否', env.bot ? 'off' : ''],
+     ['桌面策略', desktopOn ? '启用' : '跳过', desktopOn ? 'on' : 'off'],
+     ['iframe 干净引用', iframeOK ? '成功' : '降级', iframeOK ? 'on' : 'off']
+    ].forEach(function (c) {
+      var d = document.createElement('span');
+      d.className = 'chip' + (c[2] ? ' ' + c[2] : '');
+      d.innerHTML = c[0] + ' <b>' + c[1] + '</b>';
+      box.appendChild(d);
+    });
+  })();
+
+  /* ═══ 日志 ═══ */
+  var logEl = document.getElementById('log'), n = 0;
+  function log(t, c) {
+    var d = document.createElement('div');
+    if (c) d.className = c;
+    d.textContent = t;
+    logEl.appendChild(d);
+    if (++n > 500) { logEl.removeChild(logEl.firstChild); n--; }
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function ts() { var d = new Date();
+    return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2); }
+
+  /* ═══ 七种策略（注册表 ig 的顺序与逻辑） ═══ */
+  // 按浏览器精细分工：每个 enabled 条件决定该策略在当前环境是否参与。
+  var isQQ = env.browser === 'qqBrowser', isFF = env.browser === 'firefox';
+  var isIOS = env.browser === 'iosChrome' || /iphone|ipad|ipod/i.test(UA);
+  var S = [];
+
+  // ① DLB —— eruda / vConsole 检测。全平台启用。
+  //   原文: (window.eruda?.devTools?.isShow === true) || (window._vcOrigConsole && querySelector(...)) && fire()
+  S.push({ key:'dlb', name:'① DLB', enabled:true, faithful:true,
+    src:'window.eruda?.devTools?.isShow===true || (window._vcOrigConsole && #__vconsole) → fire()',
+    desc:'检测第三方调试面板 eruda / vConsole。命中即触发，无阈值。移动端主力。',
+    run: function () {
+      var erudaOn = !!(window.eruda && window.eruda.devTools && window.eruda.devTools.isShow === true);
+      var vcOn = !!(window._vcOrigConsole && document.querySelector('#__vconsole'));
+      var hit = erudaOn || vcOn;
+      return { hit:hit, abstain:false,
+        metrics:[['eruda.isShow', erudaOn ? 'true' : '否'], ['vConsole', vcOn ? '存在' : '否']],
+        detail: hit ? '检测到 eruda/vConsole' : '未检测到第三方调试面板' };
+    }});
+
+  // ② RegToString —— 不是数次数，是在 toString 里测两次调用的间隔，且仅对 QQ/Firefox 启用。
+  //   原文: reg.toString = function(){ if(qq){ e=Date.now(); lastTime && e-lastTime<100 ? fire() : lastTime=e } else if(ff){...} }
+  S.push((function () {
+    var lastTime = 0, fired = false, reg = /./;
+    reg.toString = function () {
+      if (isQQ || isFF) {
+        var e = (new Date()).getTime();
+        if (lastTime && e - lastTime < 100) fired = true;
+        else lastTime = e;
+      }
+      return '';
+    };
+    return { key:'reg', name:'② RegToString', enabled:isQQ || isFF, faithful:true,
+      src:'reg.toString: 两次调用间隔<100ms → fire()（仅 qqBrowser / firefox）',
+      desc:'正则 toString 里测调用频率。DevTools 打开时 console 高频读 toString，间隔被压到 100ms 内即命中。只对 QQ/Firefox 开 —— 它在 Chrome 上不可靠。',
+      run: function () {
+        fired = false;
+        _f(reg); _f(reg);        // 靠轮询+渲染反复触发，这里一轮内连打两次模拟高频
+        jf();
+        return { hit:fired, abstain:false,
+          metrics:[['lastTime', lastTime + ' ms'], ['本环境', env.browser + (isQQ||isFF ? '（启用）' : '（该环境跳过）')]],
+          detail: fired ? '两次 toString 间隔 <100ms → 命中' : '未达高频（间隔≥100ms 或本浏览器未启用）' };
+      }};
+  })());
+
+  // ③ DefineId —— 立即触发，无阈值，且同时用 __defineGetter__ 和 defineProperty 双保险。
+  //   原文: div.__defineGetter__("id", ()=>fire()); Object.defineProperty(div,"id",{get:()=>fire()})
+  S.push((function () {
+    var fired = false, div = document.createElement('div');
+    var trip = function () { fired = true; return 'x'; };
+    try { div.__defineGetter__('id', trip); } catch (e) {}
+    try { Object.defineProperty(div, 'id', { get: trip, configurable: true }); } catch (e) {}
+    return { key:'id', name:'③ DefineId', enabled:desktopOn, faithful:true,
+      src:'div.id getter 被读 → 立即 fire()（无阈值，双 getter 保险）',
+      desc:'div 的 id 装 getter，一旦被读到立即触发。不数次数，读到就算。',
+      run: function () {
+        fired = false; _f(div); jf();
+        return { hit:fired, abstain:false,
+          metrics:[['id getter 触发', fired ? '是' : '否'], ['阈值', '立即（无）']],
+          detail: fired ? 'id getter 被读取 → 命中' : 'id getter 未被触发（现代 Chrome 预览不求值 accessor）' };
+      }};
+  })());
+
+  // ④ DateToString —— count=0; _f(date); jf(); 2<=count && fire()
+  S.push((function () {
+    var count = 0, date = new Date();
+    date.toString = function () { return count++, ''; };
+    return { key:'date', name:'④ DateToString', enabled:!isIOS, faithful:true,
+      src:'count=0, _f(this.date), jf(), 2<=count && fire()',
+      desc:'Date 诱饵劫持 toString。阈值写死 2（Date 自带 1 次基线，故要 ≥2）。非 iOS 启用。',
+      run: function () {
+        count = 0; _f(date); jf();
+        return { hit: 2 <= count, abstain:false,
+          metrics:[['toString 调用', count + ' 次'], ['阈值', '≥ 2 次']],
+          detail: 'toString 被调用 ' + count + ' 次（阈值 2）' };
+      }};
+  })());
+
+  // ⑤ FuncToString —— count=0; _f(func); jf(); 2<=count && fire()
+  S.push((function () {
+    var count = 0, func = function () {};
+    func.toString = function () { return count++, ''; };
+    return { key:'func', name:'⑤ FuncToString', enabled:!isIOS, faithful:true,
+      src:'count=0, _f(this.func), jf(), 2<=count && fire()',
+      desc:'函数诱饵劫持 toString。阈值同样 2。非 iOS 启用。',
+      run: function () {
+        count = 0; _f(func); jf();
+        return { hit: 2 <= count, abstain:false,
+          metrics:[['toString 调用', count + ' 次'], ['阈值', '≥ 2 次']],
+          detail: 'toString 被调用 ' + count + ' 次（阈值 2）' };
+      }};
+  })());
+
+  // ⑥ Der（时间差）—— var e=yf(); 100<yf()-e && fire()。仅 iOS Chrome/Edge 启用。
+  S.push({ key:'gap', name:'⑥ Der 时间差', enabled:isIOS, faithful:true,
+    src:'var e=yf(); 100<yf()-e && fire()（仅 iosChrome / iosEdge）',
+    desc:'两次 getTime 之间若跨过 100ms，说明执行被断点中断过。只对 iOS 启用。',
+    run: function () {
+      var e = yf(), gap = yf() - e;
+      return { hit: 100 < gap, abstain:false,
+        metrics:[['时间差', gap + ' ms'], ['阈值', '> 100 ms']],
+        detail: '两次 getTime 相差 ' + gap + 'ms（阈值 100）' };
+    }});
+
+  // ⑦ Performance —— 大对象打印耗时 + 弃权分支 + 同轮递归复检
+  S.push((function () {
+    var row = {}; for (var i = 0; i < 500; i++) row[String(i)] = String(i);
+    var arr = []; for (var j = 0; j < 50; j++) arr.push(row);
+    var maxPrintTime = 0, count = 0;
+    return { key:'perf', name:'⑦ Performance', enabled:env.browser === 'chrome' || !env.mobile, faithful:true,
+      src:'t=wf(Df(arr)), n=wf(_f(arr)); maxPrintTime=max(..,n); jf();\n'
+        + 'if(0===t||0===maxPrintTime) return !1;\nt>10*maxPrintTime && (3<=count ? fire() : (count++, XCID()))',
+      desc:'25000 属性大对象，比较 table 与 log 的毫秒耗时。任一为 0 弃权；超阈值则同轮递归复检至 count≥3。',
+      run: function () {
+        var passes = 0;
+        function once() {
+          passes++;
+          var t = wf(function () { Df(arr); });
+          var nn = wf(function () { _f(arr); });
+          maxPrintTime = Math.max(maxPrintTime, nn);
+          jf();
+          var mets = [['table 耗时 t', t + ' ms'], ['log 耗时 n', nn + ' ms'],
+                      ['maxPrintTime', maxPrintTime + ' ms'],
+                      ['count（不清零）', count + ' / 3'], ['本轮递归', passes + ' 次']];
+          if (0 === t || 0 === maxPrintTime)
+            return { hit:false, abstain:true, metrics:mets,
+              detail:'t=' + t + 'ms, maxPrintTime=' + maxPrintTime + 'ms → 命中 `0===t||0===maxPrintTime` 弃权分支' };
+          if (t > 10 * maxPrintTime) {
+            if (3 <= count)
+              return { hit:true, abstain:false, metrics:mets,
+                detail:'t=' + t + 'ms > 10×' + maxPrintTime + 'ms，count 已满 3 → 触发（本轮共递归 ' + passes + ' 次）' };
+            count++;
+            return once();
+          }
+          return { hit:false, abstain:false, metrics:mets,
+            detail:'t=' + t + 'ms ≤ 10×maxPrintTime=' + (10 * maxPrintTime)
+                 + 'ms → 未超阈值（count 保持 ' + count + '，此处不清零）' };
+        }
+        return once();
+      }};
+  })());
+
+  /* ═══ 环境自检（Rm() + Bm() 里的四组校验） ═══ */
+  function selfCheck() {
+    var r = [];
+    function add(k, ok, note) { r.push({ name:k, ok:ok, note:note || (ok ? 'ok' : '异常') }); }
+    try { add('location instanceof Location', !!window.location && window.location instanceof Location); }
+    catch (e) { add('location instanceof Location', false, String(e)); }
+    [['document', document, 'HTMLDocument', window.HTMLDocument],
+     ['document.body', document.body, 'HTMLBodyElement', window.HTMLBodyElement],
+     ['documentElement', document.documentElement, 'HTMLHtmlElement', window.HTMLHtmlElement]
+    ].forEach(function (t) {
+      try {
+        var tagOK = t[1] && t[1].toString.call(t[1]) === '[object ' + t[2] + ']';
+        var insOK = t[1] && t[3] && t[1] instanceof t[3];
+        add(t[0] + ' 原生性', !!(tagOK && insOK), tagOK ? (insOK ? 'ok' : 'instanceof 失败') : 'toString 标签异常');
+      } catch (e) { add(t[0] + ' 原生性', false, String(e)); }
+    });
+    [['console.log', window.console.log], ['Object.defineProperty', Object.defineProperty],
+     ['innerHTML setter', Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML').set],
+     ['window.close', window.close]
+    ].forEach(function (t) {
+      var ok = false; try { ok = /\[native code\]/.test(String(t[1])); } catch (e) {}
+      add(t[0] + ' 是原生实现', ok, ok ? 'ok' : '已被覆盖 ← 运行时被改过');
+    });
+    return r;
+  }
+  function renderChecks(list) {
+    var box = document.getElementById('checks'); box.innerHTML = '';
+    list.forEach(function (c) {
+      var d = document.createElement('div');
+      d.className = 'check ' + (c.ok ? 'pass' : 'fail');
+      d.innerHTML = '<span class="ico">' + (c.ok ? '✓' : '✕') + '</span><span class="k"></span><span class="v"></span>';
+      d.querySelector('.k').textContent = c.name;
+      d.querySelector('.v').textContent = c.note;
+      box.appendChild(d);
+    });
+  }
+
+  /* ═══ 上报 ═══ */
+  var UUID = (function () {
+    try {
+      var k = 'no-debug-uuid', v = localStorage.getItem(k);
+      if (!v) { v = 'xxxxxxxx-xxxx-4xxx-yxxx'.replace(/[xy]/g, function (c) {
+        var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+        localStorage.setItem(k, v); }
+      return v;
+    } catch (e) { return 'no-storage'; }
+  })();
+
+  function send(action, extra) {
+    var body = { action:action, uuid:UUID, ts:Date.now(), url:location.href,
+      ua:UA, browser:env.browser,
+      viewport:{ w:innerWidth, h:innerHeight, ow:outerWidth, oh:outerHeight },
+      payload: extra || {} };
+    var text = JSON.stringify(body, null, 2);
+    document.getElementById('payload').textContent = text;
+    log('▶ 上报 [' + action + ']', 'rep');
+    if (!document.getElementById('chkSend').checked) {
+      log('  演练模式：payload 已生成未发送（' + text.length + ' 字节）', 'rep'); return;
+    }
+    var url = document.getElementById('repUrl').value || '/api/no-debug', one = JSON.stringify(body);
+    try { if (navigator.sendBeacon && navigator.sendBeacon(url, new Blob([one], { type:'application/json' }))) {
+      log('  已发送 · sendBeacon → ' + url, 'rep'); return; } } catch (e) {}
+    try { fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:one, keepalive:true })
+      .then(function(){ log('  已发送 · fetch', 'rep'); })
+      .catch(function(err){ log('  fetch 失败：' + err.message + '（无后端，正常）', 'warn'); }); return; } catch (e) {}
+    try { var x = new XMLHttpRequest(); x.open('POST', url, true);
+      x.setRequestHeader('Content-Type', 'application/json'); x.send(one);
+      log('  已发送 · XHR', 'rep'); } catch (e) { log('  三级全失败：' + e.message, 'hit'); }
+  }
+
+  /* ═══ 卡片 ═══ */
+  (function () {
+    var box = document.getElementById('tiles');
+    S.forEach(function (s) {
+      var d = document.createElement('div');
+      d.className = 'card tile';
+      d.innerHTML = '<div class="tt"><span class="tn"></span><span class="badge" id="bd-' + s.key + '">待测</span></div>'
+        + '<div class="td"></div><div class="src"></div><div id="mt-' + s.key + '"></div>';
+      d.querySelector('.tn').textContent = s.name + (s.faithful ? '' : ' ※');
+      d.querySelector('.td').textContent = s.desc;
+      d.querySelector('.src').textContent = s.src;
+      box.appendChild(d);
+      if (!s.enabled) { var b = document.getElementById('bd-' + s.key);
+        b.className = 'badge off'; b.textContent = (env.mobile || env.bot) ? '⊘ 环境跳过' : '⊘ 未启用'; }
+    });
+  })();
+  function setBadge(s, r) {
+    if (!s.enabled) return;
+    var el = document.getElementById('bd-' + s.key);
+    el.className = 'badge ' + (r.abstain ? 'abst' : r.hit ? 'hit' : 'miss');
+    el.textContent = r.abstain ? '◇ 弃权' : r.hit ? '● 命中' : '○ 未命中';
+  }
+  function setMetrics(s, ms) {
+    var box = document.getElementById('mt-' + s.key); box.innerHTML = '';
+    ms.forEach(function (m) {
+      var d = document.createElement('div'); d.className = 'metric';
+      d.innerHTML = '<span></span><span></span>';
+      d.children[0].textContent = m[0]; d.children[1].textContent = m[1];
+      box.appendChild(d);
+    });
+  }
+
+  /* ═══ 主循环：没有连续轮次确认，任一策略命中即触发 ═══ */
+  var round = 0, running = true, fires = 0;
+
+  function tick() {
+    round++;
+    log('──────── 第 ' + round + ' 轮 · ' + ts() + ' · console：'
+        + (useIframe ? 'iframe' : '页面') + ' ────────', 'rnd');
+
+    if (env.bot) { log('爬虫 UA → 整套检测跳过', 'warn'); return; }
+
+    var hitList = [];
+    S.forEach(function (s) {
+      if (!s.enabled) return;
+      var r;
+      try { r = s.run(); }
+      catch (e) { r = { hit:false, abstain:false, metrics:[['异常', e.message]], detail:'异常 ' + e.message }; }
+      log(s.name, 'step');
+      log('   ' + r.detail, 'res');
+      log(r.abstain ? '   判定：◇ 弃权（不参与）' : r.hit ? '   判定：★ 命中' : '   判定：未命中',
+          r.abstain ? 'abst' : r.hit ? 'hit' : 'ok');
+      setBadge(s, r); setMetrics(s, r.metrics);
+      if (r.hit) hitList.push(s.name);
+    });
+
+    if (hitList.length) {
+      log('本轮结论：' + hitList.length + ' 个策略命中 → 立即触发（无连续轮次确认）', 'big');
+      onDevToolOpen(hitList);
+      setVerdict(true);
+    } else {
+      log('本轮结论：全部未命中', 'ok');
+      setVerdict(false);
+    }
+  }
+
+  function onDevToolOpen(hitList) {
+    fires++;
+    document.getElementById('fires').textContent = '触发次数 ' + fires;
+    log('>>> onDevToolOpen()', 'big');
+    log('① Bm() 环境自检 —— 确认运行时未被改造，否则处决代码本身可能已被拦', 'step');
+    var checks = selfCheck(); renderChecks(checks);
+    var bad = checks.filter(function (c) { return !c.ok; });
+    checks.forEach(function (c) { log('   ' + (c.ok ? '✓' : '✕') + ' ' + c.name + ' — ' + c.note, c.ok ? 'ok' : 'hit'); });
+    if (bad.length) {
+      log('   自检未过（' + bad.length + ' 项）→ 环境已被改造，改发 no-debug-error', 'hit');
+      send('no-debug-error', { hit:hitList, failed:bad.map(function (c) { return c.name; }) });
+    } else {
+      log('   自检通过', 'ok');
+      send('no-debug-event', { hit:hitList });
+    }
+    log('② 退出链（Bm 函数体）：', 'step');
+    if (document.getElementById('chkExec').checked) {
+      log('   ⚠ 已开启真实执行 —— 弹出 3 秒倒计时，可中止', 'hit');
+      runExitChain(hitList);
+    } else {
+      log('   opener=null → open("","_self") → close() → history.back()', 'do');
+      log('   setTimeout(100): body.innerHTML="" → location.href="" → 注入毁容 CSS', 'do');
+      log('   （未勾选「真实执行退出链」，本轮仅记录不执行）', 'do');
+    }
+    log('   另有 5 处 50% 概率投毒：XCID / SEWO / BOPI / XCIM / OMIT', 'do');
+  }
+
+  /* ═══ 退出链（Bm 函数体），带倒计时可中止 ═══ */
+  var exitTimer = null, exitAborted = false;
+  function runExitChain(hitList) {
+    running = false;                                   // 暂停检测循环，避免重复触发
+    document.getElementById('btnToggle').textContent = '继续';
+    exitAborted = false;
+    var banner = document.getElementById('execBanner'),
+        cd = document.getElementById('execCountdown'),
+        steps = document.getElementById('execSteps');
+    banner.style.display = '';
+    steps.innerHTML = '';
+    var left = 3;
+    cd.textContent = left + ' 秒后执行…';
+    exitTimer = setInterval(function () {
+      left--;
+      if (exitAborted) return;
+      if (left > 0) { cd.textContent = left + ' 秒后执行…'; return; }
+      clearInterval(exitTimer);
+      cd.textContent = '执行中';
+      doExit(steps);
+    }, 1000);
+  }
+
+  function step(box, text, ok) {
+    var d = document.createElement('div');
+    d.style.color = ok === false ? '#ef8484' : ok === true ? '#5cc35c' : 'var(--text-2)';
+    d.textContent = text;
+    box.appendChild(d);
+    log('   [退出链] ' + text, ok === false ? 'hit' : 'do');
+  }
+
+  function doExit(box) {
+    // ①② opener=null; open('','_self')  —— 伪造窗口所有权，好让 close() 通过
+    try { window.opener = null; step(box, '① window.opener = null', true); }
+    catch (e) { step(box, '① opener 置空失败：' + e.message, false); }
+    try { window.open('', '_self'); step(box, '② window.open("","_self")（伪造所有权，Chrome 多半忽略）', true); }
+    catch (e) { step(box, '② open 失败：' + e.message, false); }
+
+    // ③ close() —— 非脚本打开的标签页会被拒绝，正是那条报错的来源
+    try {
+      window.close();
+      step(box, '③ window.close()（若标签页非脚本打开，浏览器拒绝并告警 → 这就是你最初看到的报错）');
+    } catch (e) { step(box, '③ close 失败：' + e.message, false); }
+
+    // ④ history.back() —— 弹回上一页
+    try {
+      if (history.length > 1) { step(box, '④ history.back() → 正在弹回上一页'); history.back(); }
+      else step(box, '④ history.back()（无历史记录可回，跳过）');
+    } catch (e) { step(box, '④ back 失败：' + e.message, false); }
+
+    // ⑤ setTimeout(100)：清空 DOM → 重载 → 毁容 CSS
+    step(box, '⑤ 100ms 后：innerHTML="" → location.href="" → 注入毁容 CSS');
+    setTimeout(function () {
+      if (exitAborted) return;
+      try { document.body.innerHTML = ''; } catch (e) {}
+      try {
+        var st = document.createElement('style');
+        var fx = ['filter: blur(20px) !important', 'display: none !important',
+                  'visibility: hidden !important', 'opacity: 0 !important'];
+        var i = Math.floor(Math.random() * fx.length);
+        st.textContent = 'html,body,#app { ' + fx[i] + ' }';
+        document.documentElement.appendChild(st);
+      } catch (e) {}
+      try { window.location.href = ''; } catch (e) {}   // 空串 = 重载当前页
+    }, 100);
+  }
+
+  function setVerdict(fired) {
+    var dot = document.getElementById('vDot'), t = document.getElementById('vText'), s = document.getElementById('vSub');
+    if (fired) { dot.style.background = 'var(--critical)'; t.textContent = '⚠ 检测到 DevTools';
+      s.textContent = '第 ' + round + ' 轮命中 · 已完成自检与上报'; }
+    else { dot.style.background = 'var(--good)'; t.textContent = '未检测到 DevTools';
+      s.textContent = '第 ' + round + ' 轮 · 每 0.5 秒一次'; }
+  }
+
+  /* ═══ 控件 ═══ */
+  document.getElementById('btnToggle').onclick = function () {
+    running = !running; this.textContent = running ? '暂停' : '继续'; };
+  document.getElementById('btnOnce').onclick = function () { tick(); };
+  document.getElementById('btnClearLog').onclick = function () { logEl.innerHTML = ''; n = 0; };
+  document.getElementById('btnReset').onclick = function () {
+    fires = 0; round = 0; document.getElementById('fires').textContent = '触发次数 0';
+    setVerdict(false); log('[控制] 已复位', 'warn'); };
+  document.getElementById('btnAbort').onclick = function () {
+    exitAborted = true;
+    if (exitTimer) clearInterval(exitTimer);
+    document.getElementById('execCountdown').textContent = '已中止';
+    document.getElementById('execBanner').style.display = 'none';
+    log('[控制] 退出链已中止，页面保住', 'ok'); };
+  document.getElementById('segIframe').onclick = function () {
+    useIframe = true; this.classList.add('active');
+    document.getElementById('segPage').classList.remove('active');
+    log('[控制] 切到 iframe 干净 console', 'warn'); };
+  document.getElementById('segPage').onclick = function () {
+    useIframe = false; this.classList.add('active');
+    document.getElementById('segIframe').classList.remove('active');
+    log('[控制] 切到页面 console —— 若已污染，检测会失效', 'warn'); };
+  document.getElementById('btnPoison').onclick = function () {
+    ['log','table','clear','dir','warn','info','debug','trace'].forEach(function (k) {
+      try { window.console[k] = function () {}; } catch (e) {} });
+    log('[控制] 页面 console 已污染。切到「页面 console」看：策略全失效，但自检里', 'warn');
+    log('        「console.log 是原生实现」会变红 —— 这正是要做环境自检的原因。', 'warn');
+    renderChecks(selfCheck()); };
+
+  /* ═══ 启动 ═══ */
+  log('DevTools 检测原理演示 · UUID=' + UUID, 'warn');
+  log('计时用 (new Date).getTime() —— 毫秒精度，这是弃权分支能生效的前提。', 'do');
+  log('阈值全部写死，无校准期、无自适应、无预热。任一策略命中即触发。', 'do');
+  renderChecks(selfCheck());
+  send('no-debug-entry', { note:'页面加载' });
+  (function loop() { if (running) tick(); setTimeout(loop, 500); })();   // setInterval 间隔
+})();
+</script>
+</body>
+</html>
